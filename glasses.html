@@ -236,10 +236,10 @@ function render(){
 }
 function statusText(){
   switch(G.phase){
-    case'opening':return G.exitArm?'Press back again to leave':'Roll to see who starts';
-    case'roll':return G.exitArm?'Press back again to leave':(G.note?G.note+' ':'')+'Your roll';
-    case'move':return G.exitArm?'Press back again to leave':(G.note?G.note+' ':'')+(G.sel===null?'Pick a checker':'Pick where to move');
-    case'done':return G.exitArm?'Press back again to leave':G.hist.length?'Turn complete':'No legal moves';
+    case'opening':return 'Roll to see who starts';
+    case'roll':return (G.note?G.note+' ':'')+'Your roll';
+    case'move':return (G.note?G.note+' ':'')+(G.sel===null?'Pick a checker':'Pick where to move');
+    case'done':return G.hist.length?'Turn complete':'No legal moves';
     case'ai':return'Computer is playing…';
     default:return G.msg;
   }
@@ -247,9 +247,9 @@ function statusText(){
 function hintText(){
   switch(G.phase){
     case'opening':case'roll':return'Pinch to roll';
-    case'move':{if(G.sel===null)return'◀ ▶ choose · pinch pick'+(G.hist.length?' · back undo':'');
-      const c=choices()[G.cur];return'◀ ▶ choose · pinch move'+(c?' '+c.steps.map(m=>m.d).join('+'):'')+' · back cancel';}
-    case'done':return'Pinch to end turn'+(G.hist.length?' · back undo':'');
+    case'move':{if(G.sel===null)return'◀ ▶ choose · pinch pick'+(G.hist.length?' · ▲ undo':'');
+      const c=choices()[G.cur];return'◀ ▶ choose · pinch move'+(c?' '+c.steps.map(m=>m.d).join('+'):'')+' · ▲ cancel';}
+    case'done':return'Pinch to end turn'+(G.hist.length?' · ▲ undo':'');
     case'over':return'Pinch for next game';
     default:return'';
   }
@@ -297,19 +297,17 @@ function select(){
   if(G.sel===null){G.sel=c;G.cur=0;G.tKey=null;render();}else play(c.steps);
 }
 function move(dir){const n=choices().length;if(!n)return;G.cur=(G.cur+dir+n)%n;render();}
-// Back: cancel a choice, else take back your last move, else press twice to leave
+// Swipe up (the glasses keep the back gesture for their own menu): cancel a choice, else take back your last move
 function back(){
   if(G.sel!==null){G.sel=null;G.cur=0;render();return;}
-  if((G.phase==='move'||G.phase==='done')&&G.hist.length){undo();return;}
-  if(G.exitArm){history.back();return;}
-  G.exitArm=true;render();clearTimeout(G.exitT);G.exitT=setTimeout(()=>{G.exitArm=false;render();},2500);
+  if((G.phase==='move'||G.phase==='done')&&G.hist.length)undo();
 }
 document.addEventListener('keydown',e=>{
   SFX.unlock();
-  if(e.key!=='Escape'&&e.key!=='Backspace'&&G.exitArm){G.exitArm=false;clearTimeout(G.exitT);}
   switch(e.key){
     case'ArrowRight':case'ArrowDown':e.preventDefault();move(1);break;
-    case'ArrowLeft':case'ArrowUp':e.preventDefault();move(-1);break;
+    case'ArrowLeft':e.preventDefault();move(-1);break;
+    case'ArrowUp':e.preventDefault();back();break;
     case'Enter':case' ':e.preventDefault();select();break;
     case'Escape':case'Backspace':e.preventDefault();back();break;
   }
