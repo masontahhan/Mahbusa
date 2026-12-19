@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mahbusa</title>
+<style>
+:root{--bg:#141416;--panel:#1b1b1e;--gold:#e3b84e;--text:#ece6d6;--muted:#8a857a}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1000px;margin:0 auto;padding:16px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+h1{font-size:20px;font-weight:600;margin:0;letter-spacing:.5px}
+h1 span{color:var(--gold);font-weight:400;margin-left:8px}
+.score{font-variant-numeric:tabular-nums;color:var(--muted);font-size:14px}
+.score b{color:var(--text);font-weight:600;margin:0 4px}
+svg{width:100%;height:auto;display:block;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+svg [data-pt],svg [data-off]{cursor:pointer}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.status{flex:1;min-width:200px;font-size:15px;display:flex;align-items:center;gap:8px}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none}
+.dot.w{background:#ece6d6}.dot.b{background:#2a2a30;box-shadow:inset 0 0 0 1.5px var(--gold)}
+button,select{background:var(--panel);color:var(--text);border:1px solid #333338;border-radius:8px;padding:9px 16px;font-size:14px;font-family:inherit;cursor:pointer}
+button.primary{background:var(--gold);color:#141416;border-color:var(--gold);font-weight:600}
+button:disabled{opacity:.35;cursor:default}
+.foot{justify-content:flex-end;margin-top:8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Mahbusa<span>محبوسة</span></h1><div class="score" id="score"></div></header>
+  <svg id="board" viewBox="0 0 960 640" aria-label="Mahbusa board"></svg>
+  <div class="row">
+    <div class="status" id="status"></div>
+    <button id="undo">Undo</button>
+    <button id="roll" class="primary">Roll</button>
+    <button id="done" class="primary">Done</button>
+  </div>
+  <div class="row foot">
+    <select id="mode" aria-label="Opponent"><option value="ai">vs Computer</option><option value="2p">2 Players</option></select>
+    <button id="newg">New game</button>
+  </div>
+</div>
+<script>
+// ENGINE START
+const opp=c=>c==='w'?'b':'w';
+const START={w:23,b:0};
+function newState(){const b=[];for(let i=0;i<24;i++)b.push({c:null,n:0,p:null});b[23]={c:'w',n:15,p:null};b[0]={c:'b',n:15,p:null};return{b,off:{w:0,b:0}};}
+function clone(S){return{b:S.b.map(o=>({c:o.c,n:o.n,p:o.p})),off:{w:S.off.w,b:S.off.b}};}
+function keyOf(S){let k='';for(const o of S.b)k+=(o.c||'-')+o.n+(o.p||'-')+',';return k+S.off.w+'/'+S.off.b;}
+const inHome=(c,i)=>c==='w'?i<=5:i>=18;
+const pipAt=(c,i)=>c==='w'?i+1:24-i;
+function hasAt(S,c,i){const o=S.b[i];return(o.c===c&&o.n>0)||o.p===c;}
+function allHome(S,c){for(let i=0;i<24;i++){if(!inHome(c,i)&&hasAt(S,c,i))return false;}return true;}
+// Land on: empty, own, or a lone unpinned opponent checker (which gets pinned)
+function canLand(S,c,i){const o=S.b[i];if(o.n===0||o.c===c)return true;return o.n===1&&!o.p;}
+function singleMoves(S,c,d){
+  const out=[];let home=null;
+  for(let i=0;i<24;i++){
+    const o=S.b[i];if(o.c!==c||o.n===0)continue;
+    const t=c==='w'?i-d:i+d;
+    if(t>=0&&t<=23){if(canLand(S,c,t))out.push({from:i,to:t});continue;}
+    if(home===null)home=allHome(S,c);if(!home)continue;
+    if(c==='w'?t===-1:t===24){out.push({from:i,to:'off'});continue;}
+    let further=false;
+    if(c==='w'){for(let j=i+1;j<=5;j++)if(hasAt(S,c,j)){further=true;break;}}
+    else{for(let j=18;j<i;j++)if(hasAt(S,c,j)){further=true;break;}}
+    if(!further)out.push({from:i,to:'off'});
+  }
+  return out;
+}
+function applyMove(S,c,m){
+  const f=S.b[m.from];f.n--;
+  if(f.n===0){if(f.p){f.c=f.p;f.n=1;f.p=null;}else f.c=null;}
+  if(m.to==='off')S.off[c]++;
+  else{const t=S.b[m.to];if(t.n===0){t.c=c;t.n=1;}else if(t.c===c)t.n++;else{t.p=t.c;t.c=c;t.n=1;}}
+  return S;
+}
+function without(a,i){const r=a.slice();r.splice(i,1);return r;}
+function maxLen(S,c,dice,memo){
+  if(!dice.length)return 0;
+  const k=keyOf(S)+'|'+dice.slice().sort().join('');
+  if(memo.has(k))return memo.get(k);
+  let best=0;const tried=new Set();
+  for(let i=0;i<dice.length&&best<dice.length;i++){
+    const v=dice[i];if(tried.has(v))continue;tried.add(v);
+    for(const m of singleMoves(S,c,v)){
+      const l=1+maxLen(applyMove(clone(S),c,m),c,without(dice,i),memo);
+      if(l>best){best=l;if(best===dice.length)break;}
+    }
+  }
+  memo.set(k,best);return best;
+}
+// Must use as many dice as possible; if only one can be used, the higher one if possible
+function legalMoves(S,c,dice){
+  const memo=new Map();const total=maxLen(S,c,dice,memo);if(!total)return[];
+  let res=[];const tried=new Set();
+  dice.forEach((v,i)=>{if(tried.has(v))return;tried.add(v);
+    for(const m of singleMoves(S,c,v)){
+      if(1+maxLen(applyMove(clone(S),c,m),c,without(dice,i),memo)===total)res.push({...m,d:v});
+    }});
+  if(total===1&&dice.length===2&&dice[0]!==dice[1]){const hi=Math.max(...dice);if(res.some(m=>m.d===hi))res=res.filter(m=>m.d===hi);}
+  return res;
+}
+function allEnds(S,c,dice){
+  const memo=new Map();const total=maxLen(S,c,dice,memo);if(!total)return[];
+  const hi=Math.max(...dice);
+  const hiOnly=total===1&&dice.length===2&&dice[0]!==dice[1]&&singleMoves(S,c,hi).length>0;
+  const out=new Map(),seen=new Set();
+  (function dfs(s,rem,moves){
+    if(moves.length===total){if(hiOnly&&moves[0].d!==hi)return;const k=keyOf(s);if(!out.has(k))out.set(k,{S:s,moves});return;}
+    const sk=keyOf(s)+'|'+rem.slice().sort().join('');if(seen.has(sk))return;seen.add(sk);
+    const tried=new Set();
+    rem.forEach((v,i)=>{if(tried.has(v))return;tried.add(v);const r2=without(rem,i);
+      for(const m of singleMoves(s,c,v)){
+        const s2=applyMove(clone(s),c,m);
+        if(1+maxLen(s2,c,r2,memo)<total-moves.length)continue;
+        dfs(s2,r2,moves.concat([{...m,d:v}]));
+      }});
+  })(S,dice,[]);
+  return[...out.values()];
+}
+// Win: bear off all 15, or trap the opponent's last checker on its starting point ("mother")
+function winnerOf(S){
+  if(S.off.w===15)return{w:'w',kind:'off'};
+  if(S.off.b===15)return{w:'b',kind:'off'};
+  if(S.b[START.w].p==='w')return{w:'b',kind:'mother'};
+  if(S.b[START.b].p==='b')return{w:'w',kind:'mother'};
+  return null;
+}
+function pips(S,c){let t=0;for(let i=0;i<24;i++){const o=S.b[i];t+=((o.c===c?o.n:0)+(o.p===c?1:0))*pipAt(c,i);}return t;}
+const SHOT=[0,11,12,14,15,15,17,6,6,5,3,2,3].map(x=>x/36);
+function evaluate(S,me){
+  const op=opp(me);const W=winnerOf(S);if(W)return W.w===me?1e5:-1e5;
+  let v=pips(S,op)-pips(S,me)+(S.off[me]-S.off[op])*1.5;
+  const oppPos=[];for(let i=0;i<24;i++){const o=S.b[i];if(o.c===op&&o.n>0)oppPos.push(i);}
+  for(let i=0;i<24;i++){
+    const o=S.b[i];
+    if(o.p===op)v+=10+0.7*pipAt(op,i);
+    if(o.p===me)v-=10+0.7*pipAt(me,i);
+    if(o.c===me&&o.n>0){
+      if(o.n>=2||o.p)v+=2.5;
+      else{
+        let miss=1;for(const q of oppPos){const d=op==='w'?q-i:i-q;if(d>=1&&d<=12)miss*=1-SHOT[d];}
+        const hit=1-miss;
+        if(hit>0)v-=hit*(10+0.7*pipAt(me,i)+(i===START[me]?150:0));
+      }
+    }
+  }
+  return v;
+}
+function bestPlay(S,c,dice){
+  let best=null,bs=-Infinity;
+  for(const e of allEnds(S,c,dice)){const v=evaluate(e.S,c)+Math.random()*0.01;if(v>bs){bs=v;best=e;}}
+  return best?best.moves:[];
+}
+// ENGINE END
+
+const NUM=['','Yak','Du','Se','Jahar','Besh','Shesh'];
+const DBL=['','Hab Yak','Dubara','Dousa','Dorgy','Dabash','Dosh'];
+const callOf=(a,b)=>a===b?DBL[a]:NUM[Math.max(a,b)]+' '+NUM[Math.min(a,b)];
+
+const svg=document.getElementById('board');
+const $=id=>document.getElementById(id);
+const COLW=62,L=40,R0=468,TOP=30,BOT=610,PH=250,RAD=26,TX=874,TW=70;
+const colOf=i=>i<12?11-i:i-12;
+const cxOf=i=>{const c=colOf(i);return(c<6?L+c*COLW:R0+(c-6)*COLW)+COLW/2;};
+const isTop=i=>i>=12;
+function stackY(i,k,T){const s=T<=5?52:Math.min(52,(PH-2*RAD)/(T-1));return isTop(i)?TOP+RAD+k*s:BOT-RAD-k*s;}
+
+const G={S:newState(),turn:'w',dice:null,diceColor:'w',rem:[],legal:[],sel:null,phase:'opening',hist:[],mode:'ai',score:{w:0,b:0},gid:0,note:'',msg:''};
+const isHuman=c=>G.mode==='2p'||c==='w';
+const names=()=>G.mode==='ai'?{w:'You',b:'Computer'}:{w:'White',b:'Black'};
+
+function loadScore(){try{const s=JSON.parse(localStorage.getItem('mahbusa:'+G.mode));if(s&&typeof s.w==='number')return s;}catch(e){}return{w:0,b:0};}
+function saveScore(){try{localStorage.setItem('mahbusa:'+G.mode,JSON.stringify(G.score));}catch(e){}}
+const roll=()=>1+Math.floor(Math.random()*6);
+
+function checker(x,y,c){
+  return c==='w'
+   ?`<circle cx="${x}" cy="${y}" r="${RAD}" fill="#ece6d6" stroke="#9d968a" stroke-width="1.5"/><circle cx="${x}" cy="${y}" r="${RAD-8}" fill="none" stroke="#d2c9b4" stroke-width="1.5"/>`
+   :`<circle cx="${x}" cy="${y}" r="${RAD}" fill="#2a2a30" stroke="#0a0a0b" stroke-width="1.5"/><circle cx="${x}" cy="${y}" r="${RAD-8}" fill="none" stroke="#e3b84e" stroke-opacity=".45" stroke-width="1.5"/>`;
+}
+const PIPS={1:[[.5,.5]],2:[[.27,.27],[.73,.73]],3:[[.27,.27],[.5,.5],[.73,.73]],4:[[.27,.27],[.73,.27],[.27,.73],[.73,.73]],5:[[.27,.27],[.73,.27],[.5,.5],[.27,.73],[.73,.73]],6:[[.27,.25],[.73,.25],[.27,.5],[.73,.5],[.27,.75],[.73,.75]]};
+function die(x,y,s,v,c,used){
+  const bg=c==='w'?'#ece6d6':'#2a2a30',pc=c==='w'?'#141416':'#e3b84e';
+  let h=`<g opacity="${used?.3:1}"><rect x="${x}" y="${y}" width="${s}" height="${s}" rx="${s*.18}" fill="${bg}" stroke="${c==='w'?'#9d968a':'#0a0a0b'}"/>`;
+  for(const[px,py]of PIPS[v])h+=`<circle cx="${x+px*s}" cy="${y+py*s}" r="${s*.09}" fill="${pc}"/>`;
+  return h+'</g>';
+}
+function currentTargets(){
+  const T=new Map();if(G.sel===null||G.phase!=='move')return T;
+  for(const m of G.legal)if(m.from===G.sel&&(!T.has(m.to)||m.d<T.get(m.to).d))T.set(m.to,m);
+  return T;
+}
+function render(){
+  const S=G.S,T=currentTargets();let h='';
+  h+=`<rect x="20" y="10" width="840" height="620" rx="14" fill="#1b1b1e"/>`;
+  h+=`<rect x="${L}" y="${TOP}" width="${COLW*6}" height="${BOT-TOP}" rx="4" fill="#232328"/><rect x="${R0}" y="${TOP}" width="${COLW*6}" height="${BOT-TOP}" rx="4" fill="#232328"/>`;
+  for(let i=0;i<24;i++){
+    const x0=cxOf(i)-COLW/2,top=isTop(i),alt=(colOf(i)+(top?0:1))%2===0,tg=T.has(i);
+    const pts=top?`${x0+3},${TOP} ${x0+COLW-3},${TOP} ${x0+COLW/2},${TOP+PH}`:`${x0+3},${BOT} ${x0+COLW-3},${BOT} ${x0+COLW/2},${BOT-PH}`;
+    h+=`<polygon points="${pts}" fill="${tg?'#e3b84e':alt?'#a8893f':'#3b3b42'}" fill-opacity="${tg?.85:alt?.55:1}"/>`;
+  }
+  // bear-off trays: black top, white bottom
+  const offTarget=T.has('off');
+  for(const c of['b','w']){
+    const y=c==='b'?TOP:BOT-PH-20,hl=offTarget&&G.turn===c;
+    h+=`<rect x="${TX}" y="${y}" width="${TW}" height="${PH+20}" rx="6" fill="${hl?'#2c2820':'#1b1b1e'}" stroke="${hl?'#e3b84e':'#2a2a2e'}" stroke-width="${hl?2.5:1}"/>`;
+    for(let k=0;k<S.off[c];k++){
+      const yy=c==='b'?TOP+8+k*16:BOT-8-(k+1)*16;
+      h+=`<rect x="${TX+8}" y="${yy+1}" width="${TW-16}" height="13" rx="3" fill="${c==='w'?'#ece6d6':'#2a2a30'}" stroke="${c==='w'?'#9d968a':'#e3b84e'}" stroke-opacity="${c==='w'?1:.5}"/>`;
+    }
+  }
+  const hint=G.phase==='move'&&isHuman(G.turn)&&G.sel===null;
+  const movable=new Set(G.legal.map(m=>m.from));
+  for(let i=0;i<24;i++){
+    const o=S.b[i],Tn=o.n+(o.p?1:0);if(!Tn)continue;
+    const x=cxOf(i);let k=0;
+    if(o.p){h+=checker(x,stackY(i,0,Tn),o.p);k=1;}
+    for(let j=0;j<o.n;j++,k++)h+=checker(x,stackY(i,k,Tn),o.c);
+    const ty=stackY(i,Tn-1,Tn);
+    if(Tn>5)h+=`<text x="${x}" y="${ty+5}" text-anchor="middle" font-size="15" font-weight="600" fill="${o.c==='w'?'#141416':'#e3b84e'}">${o.n}</text>`;
+    if(G.sel===i)h+=`<circle cx="${x}" cy="${ty}" r="${RAD+3}" fill="none" stroke="#e3b84e" stroke-width="4"/>`;
+    else if(hint&&movable.has(i))h+=`<circle cx="${x}" cy="${ty}" r="${RAD+2}" fill="none" stroke="#e3b84e" stroke-opacity=".55" stroke-width="2"/>`;
+  }
+  for(const to of T.keys()){
+    if(to==='off')continue;const o=S.b[to],Tn=o.n+(o.p?1:0);
+    h+=`<circle cx="${cxOf(to)}" cy="${stackY(to,Tn,Tn+1)}" r="${RAD-2}" fill="none" stroke="#e3b84e" stroke-width="2.5" stroke-dasharray="5 4"/>`;
+  }
+  if(G.dice){
+    const c=G.diceColor,cx=c==='w'?R0+COLW*3:L+COLW*3,cy=320;
+    const dbl=G.dice[0]===G.dice[1],list=dbl?[0,0,0,0].map(()=>G.dice[0]):G.dice;
+    const s=dbl?36:46,gap=8,w=list.length*s+(list.length-1)*gap;let usedDbl=4-G.rem.length;
+    list.forEach((v,j)=>{const used=dbl?j<usedDbl:!G.rem.includes(v);h+=die(cx-w/2+j*(s+gap),cy-s/2,s,v,c,used);});
+    h+=`<text x="${c==='w'?L+COLW*3:R0+COLW*3}" y="${cy+6}" text-anchor="middle" font-size="18" font-style="italic" letter-spacing="1" fill="#e3b84e" fill-opacity=".75">${callOf(G.dice[0],G.dice[1])}</text>`;
+  }
+  for(let i=0;i<24;i++){const x0=cxOf(i)-COLW/2;h+=`<rect data-pt="${i}" x="${x0}" y="${isTop(i)?TOP:BOT-290}" width="${COLW}" height="290" fill="transparent"/>`;}
+  h+=`<rect data-off="1" x="${TX}" y="${TOP}" width="${TW}" height="${BOT-TOP}" fill="transparent"/>`;
+  svg.innerHTML=h;
+}
+function update(){
+  render();
+  const nm=names(),hu=isHuman(G.turn);let st;
+  if(G.phase==='opening')st='Roll to see who starts.';
+  else if(G.phase==='roll')st=(G.mode==='ai'?'Your roll.':`${nm[G.turn]} to roll.`);
+  else if(G.phase==='move')st=(G.mode==='ai'?'Your move.':`${nm[G.turn]} to move.`);
+  else if(G.phase==='done')st=(G.hist.length?'Tap Done to end your turn.':'No legal moves. Tap Done.');
+  else if(G.phase==='ai')st='Computer is playing…';
+  else st=G.msg;
+  if(G.note&&G.phase!=='over')st=G.note+' '+st;
+  const dot=G.phase==='opening'?'':`<i class="dot ${G.phase==='over'?G.winner:G.turn}"></i>`;
+  $('status').innerHTML=dot+'<span>'+st+'</span>';
+  $('score').innerHTML=`${nm.w}<b>${G.score.w}</b>·<b>${G.score.b}</b>${nm.b}`;
+  $('roll').hidden=!(G.phase==='opening'||G.phase==='over'||(G.phase==='roll'&&hu));
+  $('roll').textContent=G.phase==='over'?'Next game':(G.mode==='2p'&&G.phase==='roll'?`Roll (${nm[G.turn]})`:'Roll');
+  $('done').hidden=!(G.phase==='done'&&hu);
+  $('undo').hidden=!(hu&&(G.phase==='move'||G.phase==='done'));
+  $('undo').disabled=!G.hist.length;
+}
+function newGame(){G.gid++;G.S=newState();G.turn='w';G.dice=null;G.rem=[];G.legal=[];G.sel=null;G.hist=[];G.phase='opening';G.note='';G.winner=null;update();}
+function beginTurn(d){
+  G.dice=d;G.diceColor=G.turn;G.rem=d[0]===d[1]?[d[0],d[0],d[0],d[0]]:d.slice();G.hist=[];G.sel=null;
+  G.legal=legalMoves(G.S,G.turn,G.rem);
+  if(!isHuman(G.turn)){G.phase='ai';update();aiPlay();return;}
+  G.phase=G.legal.length?'move':'done';update();
+}
+function endTurn(){
+  G.turn=opp(G.turn);G.rem=G.rem.length?G.rem:[];G.legal=[];G.sel=null;G.hist=[];
+  if(isHuman(G.turn)){G.phase='roll';update();}
+  else{G.phase='ai';G.note='';update();const gid=G.gid;setTimeout(()=>{if(gid===G.gid)beginTurn([roll(),roll()]);},500);}
+}
+function checkWin(){
+  const W=winnerOf(G.S);if(!W)return false;
+  const lo=opp(W.w),pts=(W.kind==='mother'||G.S.off[lo]===0)?2:1;
+  G.score[W.w]+=pts;saveScore();G.phase='over';G.winner=W.w;G.sel=null;G.legal=[];
+  const nm=names(),who=G.mode==='ai'?(W.w==='w'?'You win!':'Computer wins.'):`${nm[W.w]} wins!`;
+  G.msg=`${who} +${pts}${W.kind==='mother'?' (mother checker trapped)':pts===2?' (mars)':''}`;
+  update();return true;
+}
+function aiPlay(){
+  const gid=G.gid;
+  setTimeout(()=>{
+    if(gid!==G.gid)return;
+    const moves=bestPlay(G.S,G.turn,G.rem);let k=0;
+    G.note=moves.length?'':'Computer had no legal moves.';
+    const step=()=>{
+      if(gid!==G.gid)return;
+      if(k>=moves.length){endTurn();return;}
+      const m=moves[k++];applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);update();
+      if(checkWin())return;setTimeout(step,480);
+    };
+    step();
+  },650);
+}
+function humanMove(m){
+  G.hist.push({S:clone(G.S),rem:G.rem.slice()});
+  applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);G.sel=null;G.note='';
+  if(checkWin())return;
+  G.legal=legalMoves(G.S,G.turn,G.rem);G.phase=G.legal.length?'move':'done';update();
+}
+function onRoll(){
+  if(G.phase==='over'){newGame();return;}
+  if(G.phase==='opening'){
+    let a,b;do{a=roll();b=roll();}while(a===b);
+    const nm=names();G.turn=a>b?'w':'b';
+    G.note=G.mode==='ai'?`You rolled ${a}, Computer rolled ${b}.`:`White rolled ${a}, Black rolled ${b}.`;
+    beginTurn(a>b?[a,b]:[b,a]);return;
+  }
+  if(G.phase==='roll'&&isHuman(G.turn)){G.note='';beginTurn([roll(),roll()]);}
+}
+function onUndo(){const h=G.hist.pop();if(!h)return;G.S=h.S;G.rem=h.rem;G.sel=null;G.legal=legalMoves(G.S,G.turn,G.rem);G.phase='move';update();}
+svg.addEventListener('click',e=>{
+  if(G.phase!=='move'||!isHuman(G.turn))return;
+  const el=e.target.closest('[data-pt],[data-off]');if(!el)return;
+  const to=el.dataset.off?'off':+el.dataset.pt,T=currentTargets();
+  if(G.sel!==null&&T.has(to)){humanMove(T.get(to));return;}
+  G.sel=(to!=='off'&&G.legal.some(m=>m.from===to)&&G.sel!==to)?to:null;update();
+});
+$('roll').onclick=onRoll;$('undo').onclick=onUndo;$('done').onclick=()=>{if(G.phase==='done')endTurn();};
+$('newg').onclick=newGame;
+$('mode').onchange=e=>{G.mode=e.target.value;G.score=loadScore();newGame();};
+document.addEventListener('keydown',e=>{
+  if(e.target.tagName==='SELECT')return;
+  if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!$('roll').hidden)onRoll();else if(!$('done').hidden)endTurn();}
+  else if((e.key==='z'||e.key==='Backspace')&&!$('undo').hidden)onUndo();
+});
+G.score=loadScore();newGame();
+</script>
+</body>
+</html>

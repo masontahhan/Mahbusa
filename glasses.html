@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=600, height=600, initial-scale=1.0, user-scalable=no">
+<meta name="mrbd-web-app-capable" content="yes">
+<meta name="description" content="Mahbusa (Tawla) against the computer">
+<link rel="icon" type="image/png" href="icon.png">
+<title>Mahbusa</title>
+<style>
+html,body{margin:0;background:#000;color:#f2f2f2;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{width:600px;height:600px;overflow:hidden}
+svg{display:block;width:600px;height:600px}
+</style>
+</head>
+<body>
+<svg id="b" viewBox="0 0 600 600"></svg>
+<script>
+// ENGINE START
+const opp=c=>c==='w'?'b':'w';
+const START={w:23,b:0};
+function newState(){const b=[];for(let i=0;i<24;i++)b.push({c:null,n:0,p:null});b[23]={c:'w',n:15,p:null};b[0]={c:'b',n:15,p:null};return{b,off:{w:0,b:0}};}
+function clone(S){return{b:S.b.map(o=>({c:o.c,n:o.n,p:o.p})),off:{w:S.off.w,b:S.off.b}};}
+function keyOf(S){let k='';for(const o of S.b)k+=(o.c||'-')+o.n+(o.p||'-')+',';return k+S.off.w+'/'+S.off.b;}
+const inHome=(c,i)=>c==='w'?i<=5:i>=18;
+const pipAt=(c,i)=>c==='w'?i+1:24-i;
+function hasAt(S,c,i){const o=S.b[i];return(o.c===c&&o.n>0)||o.p===c;}
+function allHome(S,c){for(let i=0;i<24;i++){if(!inHome(c,i)&&hasAt(S,c,i))return false;}return true;}
+// Land on: empty, own, or a lone unpinned opponent checker (which gets pinned)
+function canLand(S,c,i){const o=S.b[i];if(o.n===0||o.c===c)return true;return o.n===1&&!o.p;}
+function singleMoves(S,c,d){
+  const out=[];let home=null;
+  for(let i=0;i<24;i++){
+    const o=S.b[i];if(o.c!==c||o.n===0)continue;
+    const t=c==='w'?i-d:i+d;
+    if(t>=0&&t<=23){if(canLand(S,c,t))out.push({from:i,to:t});continue;}
+    if(home===null)home=allHome(S,c);if(!home)continue;
+    if(c==='w'?t===-1:t===24){out.push({from:i,to:'off'});continue;}
+    let further=false;
+    if(c==='w'){for(let j=i+1;j<=5;j++)if(hasAt(S,c,j)){further=true;break;}}
+    else{for(let j=18;j<i;j++)if(hasAt(S,c,j)){further=true;break;}}
+    if(!further)out.push({from:i,to:'off'});
+  }
+  return out;
+}
+function applyMove(S,c,m){
+  const f=S.b[m.from];f.n--;
+  if(f.n===0){if(f.p){f.c=f.p;f.n=1;f.p=null;}else f.c=null;}
+  if(m.to==='off')S.off[c]++;
+  else{const t=S.b[m.to];if(t.n===0){t.c=c;t.n=1;}else if(t.c===c)t.n++;else{t.p=t.c;t.c=c;t.n=1;}}
+  return S;
+}
+function without(a,i){const r=a.slice();r.splice(i,1);return r;}
+function maxLen(S,c,dice,memo){
+  if(!dice.length)return 0;
+  const k=keyOf(S)+'|'+dice.slice().sort().join('');
+  if(memo.has(k))return memo.get(k);
+  let best=0;const tried=new Set();
+  for(let i=0;i<dice.length&&best<dice.length;i++){
+    const v=dice[i];if(tried.has(v))continue;tried.add(v);
+    for(const m of singleMoves(S,c,v)){
+      const l=1+maxLen(applyMove(clone(S),c,m),c,without(dice,i),memo);
+      if(l>best){best=l;if(best===dice.length)break;}
+    }
+  }
+  memo.set(k,best);return best;
+}
+// Must use as many dice as possible; if only one can be used, the higher one if possible
+function legalMoves(S,c,dice){
+  const memo=new Map();const total=maxLen(S,c,dice,memo);if(!total)return[];
+  let res=[];const tried=new Set();
+  dice.forEach((v,i)=>{if(tried.has(v))return;tried.add(v);
+    for(const m of singleMoves(S,c,v)){
+      if(1+maxLen(applyMove(clone(S),c,m),c,without(dice,i),memo)===total)res.push({...m,d:v});
+    }});
+  if(total===1&&dice.length===2&&dice[0]!==dice[1]){const hi=Math.max(...dice);if(res.some(m=>m.d===hi))res=res.filter(m=>m.d===hi);}
+  return res;
+}
+function allEnds(S,c,dice){
+  const memo=new Map();const total=maxLen(S,c,dice,memo);if(!total)return[];
+  const hi=Math.max(...dice);
+  const hiOnly=total===1&&dice.length===2&&dice[0]!==dice[1]&&singleMoves(S,c,hi).length>0;
+  const out=new Map(),seen=new Set();
+  (function dfs(s,rem,moves){
+    if(moves.length===total){if(hiOnly&&moves[0].d!==hi)return;const k=keyOf(s);if(!out.has(k))out.set(k,{S:s,moves});return;}
+    const sk=keyOf(s)+'|'+rem.slice().sort().join('');if(seen.has(sk))return;seen.add(sk);
+    const tried=new Set();
+    rem.forEach((v,i)=>{if(tried.has(v))return;tried.add(v);const r2=without(rem,i);
+      for(const m of singleMoves(s,c,v)){
+        const s2=applyMove(clone(s),c,m);
+        if(1+maxLen(s2,c,r2,memo)<total-moves.length)continue;
+        dfs(s2,r2,moves.concat([{...m,d:v}]));
+      }});
+  })(S,dice,[]);
+  return[...out.values()];
+}
+// Win: bear off all 15, or trap the opponent's last checker on its starting point ("mother")
+function winnerOf(S){
+  if(S.off.w===15)return{w:'w',kind:'off'};
+  if(S.off.b===15)return{w:'b',kind:'off'};
+  if(S.b[START.w].p==='w')return{w:'b',kind:'mother'};
+  if(S.b[START.b].p==='b')return{w:'w',kind:'mother'};
+  return null;
+}
+function pips(S,c){let t=0;for(let i=0;i<24;i++){const o=S.b[i];t+=((o.c===c?o.n:0)+(o.p===c?1:0))*pipAt(c,i);}return t;}
+const SHOT=[0,11,12,14,15,15,17,6,6,5,3,2,3].map(x=>x/36);
+function evaluate(S,me){
+  const op=opp(me);const W=winnerOf(S);if(W)return W.w===me?1e5:-1e5;
+  let v=pips(S,op)-pips(S,me)+(S.off[me]-S.off[op])*1.5;
+  const oppPos=[];for(let i=0;i<24;i++){const o=S.b[i];if(o.c===op&&o.n>0)oppPos.push(i);}
+  for(let i=0;i<24;i++){
+    const o=S.b[i];
+    if(o.p===op)v+=10+0.7*pipAt(op,i);
+    if(o.p===me)v-=10+0.7*pipAt(me,i);
+    if(o.c===me&&o.n>0){
+      if(o.n>=2||o.p)v+=2.5;
+      else{
+        let miss=1;for(const q of oppPos){const d=op==='w'?q-i:i-q;if(d>=1&&d<=12)miss*=1-SHOT[d];}
+        const hit=1-miss;
+        if(hit>0)v-=hit*(10+0.7*pipAt(me,i)+(i===START[me]?150:0));
+      }
+    }
+  }
+  return v;
+}
+function bestPlay(S,c,dice){
+  let best=null,bs=-Infinity;
+  for(const e of allEnds(S,c,dice)){const v=evaluate(e.S,c)+Math.random()*0.01;if(v>bs){bs=v;best=e;}}
+  return best?best.moves:[];
+}
+// ENGINE END
+// Display: additive waveguide, black = transparent. Bright colours only for things that matter.
+const ME='#f4f4f4',CPU='#ffb627',CUR='#00d4ff',DIM1='#1d222c',DIM2='#33291a';
+const NUM=['','Yak','Du','Se','Jahar','Besh','Shesh'],DBL=['','Hab Yak','Dubara','Dousa','Dorgy','Dabash','Dosh'];
+const callOf=(a,b)=>a===b?DBL[a]:NUM[Math.max(a,b)]+' '+NUM[Math.min(a,b)];
+const svg=document.getElementById('b');
+const COLW=43,L=8,R0=280,TOP=44,BOT=516,PH=196,RAD=19,TX=546,TW=46;
+const colOf=i=>i<12?11-i:i-12;
+const cxOf=i=>{const c=colOf(i);return(c<6?L+c*COLW:R0+(c-6)*COLW)+COLW/2;};
+const isTop=i=>i>=12;
+function stackY(i,k,T){const s=T<=5?38:Math.min(38,(PH-2*RAD)/(T-1));return isTop(i)?TOP+RAD+k*s:BOT-RAD-k*s;}
+const G={S:newState(),turn:'w',dice:null,diceColor:'w',rem:[],legal:[],sel:null,cur:0,phase:'opening',hist:[],score:{w:0,b:0},gid:0,note:'',msg:''};
+function loadScore(){try{const s=JSON.parse(localStorage.getItem('mahbusa:glasses'));if(s&&typeof s.w==='number')return s;}catch(e){}return{w:0,b:0};}
+function saveScore(){try{localStorage.setItem('mahbusa:glasses',JSON.stringify(G.score));}catch(e){}}
+const roll=()=>1+Math.floor(Math.random()*6);
+// What the D-pad cycles through: your movable checkers, or the chosen checker's destinations
+function choices(){
+  if(G.phase!=='move')return[];
+  if(G.sel===null)return[...new Set(G.legal.map(m=>m.from))].sort((a,b)=>b-a);
+  const T=new Map();for(const m of G.legal)if(m.from===G.sel&&(!T.has(m.to)||m.d<T.get(m.to).d))T.set(m.to,m);
+  return[...T.values()].sort((a,b)=>(b.to==='off'?-1:b.to)-(a.to==='off'?-1:a.to));
+}
+function checker(x,y,c){const f=c==='w'?ME:CPU;return`<circle cx="${x}" cy="${y}" r="${RAD}" fill="${f}" fill-opacity=".9"/><circle cx="${x}" cy="${y}" r="${RAD-6}" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="1.5"/>`;}
+const PIPS={1:[[.5,.5]],2:[[.27,.27],[.73,.73]],3:[[.27,.27],[.5,.5],[.73,.73]],4:[[.27,.27],[.73,.27],[.27,.73],[.73,.73]],5:[[.27,.27],[.73,.27],[.5,.5],[.27,.73],[.73,.73]],6:[[.27,.25],[.73,.25],[.27,.5],[.73,.5],[.27,.75],[.73,.75]]};
+function die(x,y,s,v,c,used){const col=c==='w'?ME:CPU;let h=`<g opacity="${used?.3:1}"><rect x="${x}" y="${y}" width="${s}" height="${s}" rx="${s*.18}" fill="none" stroke="${col}" stroke-width="2.5"/>`;for(const[px,py]of PIPS[v])h+=`<circle cx="${x+px*s}" cy="${y+py*s}" r="${s*.1}" fill="${col}"/>`;return h+'</g>';}
+function render(){
+  const S=G.S,ch=choices(),cur=ch[G.cur];let h='';
+  h+=`<text x="12" y="28" font-size="20" fill="${ME}">You ${G.score.w}</text><text x="588" y="28" font-size="20" text-anchor="end" fill="${CPU}">${G.score.b} CPU</text>`;
+  h+=`<text x="300" y="28" font-size="18" text-anchor="middle" fill="#9a9a9a">Mahbusa</text>`;
+  const tgtSet=new Set(G.sel!==null?ch.map(m=>m.to):[]);
+  for(let i=0;i<24;i++){
+    const x0=cxOf(i)-COLW/2,top=isTop(i),alt=(colOf(i)+(top?0:1))%2===0;
+    const pts=top?`${x0+2},${TOP} ${x0+COLW-2},${TOP} ${x0+COLW/2},${TOP+PH}`:`${x0+2},${BOT} ${x0+COLW-2},${BOT} ${x0+COLW/2},${BOT-PH}`;
+    const isCurT=G.sel!==null&&cur&&cur.to===i;
+    h+=`<polygon points="${pts}" fill="${isCurT?CUR:alt?DIM2:DIM1}" fill-opacity="${isCurT?.45:1}" ${tgtSet.has(i)&&!isCurT?`stroke="${CUR}" stroke-opacity=".6" stroke-width="2"`:''}/>`;
+  }
+  h+=`<line x1="${(L+COLW*6+R0)/2}" y1="${TOP}" x2="${(L+COLW*6+R0)/2}" y2="${BOT}" stroke="#2a2a2a" stroke-width="2"/>`;
+  // bear-off: CPU top, you bottom
+  for(const c of['b','w']){
+    const y=c==='b'?TOP:BOT-PH,isT=G.sel!==null&&G.turn===c&&tgtSet.has('off'),isC=isT&&cur&&cur.to==='off';
+    h+=`<rect x="${TX}" y="${y}" width="${TW}" height="${PH}" rx="5" fill="${isC?CUR:'none'}" fill-opacity=".35" stroke="${isT?CUR:'#2a2a2a'}" stroke-width="2"/>`;
+    for(let k=0;k<S.off[c];k++){const yy=c==='b'?TOP+6+k*12.5:BOT-6-(k+1)*12.5;h+=`<rect x="${TX+6}" y="${yy+1}" width="${TW-12}" height="9" rx="2" fill="${c==='w'?ME:CPU}" fill-opacity=".85"/>`;}
+  }
+  for(let i=0;i<24;i++){
+    const o=S.b[i],Tn=o.n+(o.p?1:0);if(!Tn)continue;
+    const x=cxOf(i);let k=0;
+    if(o.p){h+=checker(x,stackY(i,0,Tn),o.p);k=1;}
+    for(let j=0;j<o.n;j++,k++)h+=checker(x,stackY(i,k,Tn),o.c);
+    const ty=stackY(i,Tn-1,Tn);
+    if(Tn>5)h+=`<text x="${x}" y="${ty+6}" text-anchor="middle" font-size="17" font-weight="700" fill="#000">${o.n}</text>`;
+    if(G.sel===i)h+=`<circle cx="${x}" cy="${ty}" r="${RAD+4}" fill="none" stroke="${CUR}" stroke-width="4"/>`;
+    else if(G.sel===null&&cur===i)h+=`<circle cx="${x}" cy="${ty}" r="${RAD+4}" fill="none" stroke="${CUR}" stroke-width="4"/>`;
+  }
+  if(G.sel!==null&&cur&&cur.to!=='off'){const o=S.b[cur.to],Tn=o.n+(o.p?1:0);h+=`<circle cx="${cxOf(cur.to)}" cy="${stackY(cur.to,Tn,Tn+1)}" r="${RAD-1}" fill="none" stroke="${CUR}" stroke-width="3" stroke-dasharray="5 4"/>`;}
+  if(G.dice){
+    const c=G.diceColor,cx=c==='w'?R0+COLW*3:L+COLW*3,cy=(TOP+PH+BOT-PH)/2;
+    const dbl=G.dice[0]===G.dice[1],list=dbl?[0,0,0,0].map(()=>G.dice[0]):G.dice,s=dbl?32:40,gap=7,w=list.length*s+(list.length-1)*gap,usedD=4-G.rem.length;
+    list.forEach((v,j)=>h+=die(cx-w/2+j*(s+gap),cy-s/2,s,v,c,dbl?j<usedD:!G.rem.includes(v)));
+    h+=`<text x="${c==='w'?L+COLW*3:R0+COLW*3}" y="${cy+7}" text-anchor="middle" font-size="20" font-style="italic" fill="${c==='w'?ME:CPU}" fill-opacity=".75">${callOf(G.dice[0],G.dice[1])}</text>`;
+  }
+  h+=`<text x="300" y="566" text-anchor="middle" font-size="22" fill="${G.phase==='over'?CUR:ME}">${statusText()}</text>`;
+  h+=`<text x="300" y="592" text-anchor="middle" font-size="16" fill="#8a8a8a">${hintText()}</text>`;
+  svg.innerHTML=h;
+}
+function statusText(){
+  switch(G.phase){
+    case'opening':return'Roll to see who starts';
+    case'roll':return(G.note?G.note+' ':'')+'Your roll';
+    case'move':return(G.note?G.note+' ':'')+(G.sel===null?'Pick a checker':'Pick where to move');
+    case'done':return G.hist.length?'Turn complete':'No legal moves';
+    case'ai':return'Computer is playing…';
+    default:return G.msg;
+  }
+}
+function hintText(){
+  switch(G.phase){
+    case'opening':case'roll':return'Pinch to roll';
+    case'move':return G.sel===null?'◀ ▶ choose · pinch select'+(G.hist.length?' · ▼ undo':''):'◀ ▶ choose · pinch move · back cancel';
+    case'done':return'Pinch to end turn'+(G.hist.length?' · ▼ undo':'');
+    case'over':return'Pinch for next game';
+    default:return'';
+  }
+}
+function newGame(){G.gid++;G.S=newState();G.turn='w';G.dice=null;G.rem=[];G.legal=[];G.sel=null;G.cur=0;G.hist=[];G.phase='opening';G.note='';render();}
+function beginTurn(d){
+  G.dice=d;G.diceColor=G.turn;G.rem=d[0]===d[1]?[d[0],d[0],d[0],d[0]]:d.slice();G.hist=[];G.sel=null;G.cur=0;
+  G.legal=legalMoves(G.S,G.turn,G.rem);
+  if(G.turn==='b'){G.phase='ai';render();aiPlay();return;}
+  G.phase=G.legal.length?'move':'done';render();
+}
+function endTurn(){
+  G.turn=opp(G.turn);G.legal=[];G.sel=null;G.hist=[];
+  if(G.turn==='w'){G.phase='roll';render();}
+  else{G.phase='ai';G.note='';render();const gid=G.gid;setTimeout(()=>{if(gid===G.gid)beginTurn([roll(),roll()]);},500);}
+}
+function checkWin(){
+  const W=winnerOf(G.S);if(!W)return false;
+  const pts=(W.kind==='mother'||G.S.off[opp(W.w)]===0)?2:1;G.score[W.w]+=pts;saveScore();
+  G.phase='over';G.sel=null;G.legal=[];
+  G.msg=(W.w==='w'?'You win! +':'Computer wins +')+pts+(W.kind==='mother'?' (mother trapped)':pts===2?' (mars)':'');
+  render();return true;
+}
+function aiPlay(){
+  const gid=G.gid;
+  setTimeout(()=>{if(gid!==G.gid)return;const moves=bestPlay(G.S,'b',G.rem);let k=0;G.note=moves.length?'':'CPU had no move.';
+    const step=()=>{if(gid!==G.gid)return;if(k>=moves.length){endTurn();return;}const m=moves[k++];applyMove(G.S,'b',m);G.rem.splice(G.rem.indexOf(m.d),1);render();if(checkWin())return;setTimeout(step,550);};
+    step();},700);
+}
+function play(m){
+  G.hist.push({S:clone(G.S),rem:G.rem.slice()});applyMove(G.S,'w',m);G.rem.splice(G.rem.indexOf(m.d),1);G.sel=null;G.cur=0;G.note='';
+  if(checkWin())return;G.legal=legalMoves(G.S,'w',G.rem);G.phase=G.legal.length?'move':'done';render();
+}
+function undo(){const h=G.hist.pop();if(!h)return;G.S=h.S;G.rem=h.rem;G.sel=null;G.cur=0;G.legal=legalMoves(G.S,'w',G.rem);G.phase='move';render();}
+function select(){
+  if(G.phase==='opening'){let a,b;do{a=roll();b=roll();}while(a===b);G.turn=a>b?'w':'b';G.note=`You ${a}, CPU ${b}.`;beginTurn(a>b?[a,b]:[b,a]);return;}
+  if(G.phase==='roll'){G.note='';beginTurn([roll(),roll()]);return;}
+  if(G.phase==='done'){endTurn();return;}
+  if(G.phase==='over'){newGame();return;}
+  if(G.phase!=='move')return;
+  const ch=choices(),c=ch[G.cur];if(c===undefined)return;
+  if(G.sel===null){G.sel=c;G.cur=0;render();}else play(c);
+}
+function move(dir){const n=choices().length;if(!n)return;G.cur=(G.cur+dir+n)%n;render();}
+document.addEventListener('keydown',e=>{
+  switch(e.key){
+    case'ArrowRight':e.preventDefault();move(1);break;
+    case'ArrowLeft':e.preventDefault();move(-1);break;
+    case'ArrowUp':e.preventDefault();move(-1);break;
+    case'ArrowDown':e.preventDefault();if((G.phase==='move'||G.phase==='done')&&G.sel===null&&G.hist.length)undo();else move(1);break;
+    case'Enter':case' ':e.preventDefault();select();break;
+    case'Escape':e.preventDefault();if(G.sel!==null){G.sel=null;G.cur=0;render();}else history.back();break;
+  }
+});
+G.score=loadScore();newGame();
+</script>
+</body>
+</html>
