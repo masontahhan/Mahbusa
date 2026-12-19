@@ -103,6 +103,21 @@ function legalMoves(S,c,dice){
   if(total===1&&dice.length===2&&dice[0]!==dice[1]){const hi=Math.max(...dice);if(res.some(m=>m.d===hi))res=res.filter(m=>m.d===hi);}
   return res;
 }
+// Destinations one checker can reach this turn, using one die or several in a row
+function chainTargets(S,c,dice,from){
+  const out=new Map();
+  (function go(s,rem,pos,steps){
+    if(!rem.length)return;
+    const T=new Map();
+    for(const m of legalMoves(s,c,rem))if(m.from===pos&&(!T.has(m.to)||m.d<T.get(m.to).d))T.set(m.to,m);
+    for(const[to,m]of T){
+      const st=steps.concat([m]);const prev=out.get(to);
+      if(!prev||prev.length>st.length)out.set(to,st);
+      if(to!=='off')go(applyMove(clone(s),c,m),without(rem,rem.indexOf(m.d)),to,st);
+    }
+  })(S,dice,from,[]);
+  return out;
+}
 function allEnds(S,c,dice){
   const memo=new Map();const total=maxLen(S,c,dice,memo);if(!total)return[];
   const hi=Math.max(...dice);
@@ -190,9 +205,9 @@ function die(x,y,s,v,c,used){
   return h+'</g>';
 }
 function currentTargets(){
-  const T=new Map();if(G.sel===null||G.phase!=='move')return T;
-  for(const m of G.legal)if(m.from===G.sel&&(!T.has(m.to)||m.d<T.get(m.to).d))T.set(m.to,m);
-  return T;
+  if(G.sel===null||G.phase!=='move')return new Map();
+  if(G.tKey!==G.sel+'|'+G.hist.length){G.tKey=G.sel+'|'+G.hist.length;G.tCache=chainTargets(G.S,G.turn,G.rem,G.sel);}
+  return G.tCache;
 }
 function render(){
   const S=G.S,T=currentTargets();let h='';
@@ -294,9 +309,10 @@ function aiPlay(){
     step();
   },650);
 }
-function humanMove(m){
+function humanMove(steps){
   G.hist.push({S:clone(G.S),rem:G.rem.slice()});
-  applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);G.sel=null;G.note='';
+  for(const m of steps){applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);if(winnerOf(G.S))break;}
+  G.sel=null;G.tKey=null;G.note='';
   if(checkWin())return;
   G.legal=legalMoves(G.S,G.turn,G.rem);G.phase=G.legal.length?'move':'done';update();
 }
@@ -310,7 +326,7 @@ function onRoll(){
   }
   if(G.phase==='roll'&&isHuman(G.turn)){G.note='';beginTurn([roll(),roll()]);}
 }
-function onUndo(){const h=G.hist.pop();if(!h)return;G.S=h.S;G.rem=h.rem;G.sel=null;G.legal=legalMoves(G.S,G.turn,G.rem);G.phase='move';update();}
+function onUndo(){const h=G.hist.pop();if(!h)return;G.S=h.S;G.rem=h.rem;G.sel=null;G.tKey=null;G.legal=legalMoves(G.S,G.turn,G.rem);G.phase='move';update();}
 svg.addEventListener('click',e=>{
   if(G.phase!=='move'||!isHuman(G.turn))return;
   const el=e.target.closest('[data-pt],[data-off]');if(!el)return;
