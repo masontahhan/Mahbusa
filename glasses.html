@@ -144,6 +144,32 @@ function bestPlay(S,c,dice){
   return best?best.moves:[];
 }
 // ENGINE END
+// Sound effects, made in the browser (no audio files): dice rattle, wooden checker clack, pin, bear-off, win
+const SFX=(()=>{
+  let ctx=null,on=true;try{on=localStorage.getItem('mahbusa:sound')!=='off';}catch(e){}
+  function ac(){if(!ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return null;try{ctx=new C();}catch(e){return null;}}if(ctx.state==='suspended')ctx.resume();return ctx;}
+  function knock(t,f,gain,dur){
+    const c=ctx,n=Math.max(1,Math.floor(c.sampleRate*dur)),buf=c.createBuffer(1,n,c.sampleRate),d=buf.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,4);
+    const s=c.createBufferSource();s.buffer=buf;const bp=c.createBiquadFilter();bp.type='bandpass';bp.frequency.value=f;bp.Q.value=2.5;
+    const g=c.createGain();g.gain.value=gain;s.connect(bp).connect(g).connect(c.destination);s.start(t);
+    const o=c.createOscillator(),og=c.createGain();o.frequency.setValueAtTime(f/6,t);o.frequency.exponentialRampToValueAtTime(f/12,t+dur);
+    og.gain.setValueAtTime(gain*.5,t);og.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(og).connect(c.destination);o.start(t);o.stop(t+dur+.02);
+  }
+  function tone(t,f,dur,gain){const c=ctx,o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(gain,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g).connect(c.destination);o.start(t);o.stop(t+dur+.02);}
+  const ok=()=>on&&ac();
+  return{
+    unlock(){if(on)ac();},
+    get on(){return on;},
+    toggle(){on=!on;try{localStorage.setItem('mahbusa:sound',on?'on':'off');}catch(e){}if(on)ac();return on;},
+    roll(){if(!ok())return;let t=ctx.currentTime;for(let i=0;i<7;i++){t+=.03+Math.random()*.05;knock(t,2200+Math.random()*1800,.22+Math.random()*.2,.04);}knock(t+.09,1500,.55,.07);knock(t+.16,1700,.4,.06);},
+    move(){if(!ok())return;knock(ctx.currentTime,1250,.75,.09);},
+    pin(){if(!ok())return;const t=ctx.currentTime;knock(t,900,.95,.13);knock(t+.07,1300,.45,.07);},
+    off(){if(!ok())return;const t=ctx.currentTime;knock(t,1800,.45,.05);tone(t+.03,880,.18,.08);},
+    win(){if(!ok())return;const t=ctx.currentTime;[523,659,784,1047].forEach((f,i)=>tone(t+i*.13,f,.5,.12));}
+  };
+})();
+function moveSound(S,c,m){if(m.to==='off')SFX.off();else if(S&&S.b[m.to].n===1&&S.b[m.to].c!==c)SFX.pin();else SFX.move();}
 // Display: additive waveguide, black = transparent. Bright colours only for things that matter.
 const ME='#f4f4f4',CPU='#ffb627',CUR='#00d4ff',DIM1='#1d222c',DIM2='#33291a';
 const NUM=['','Yak','Du','Se','Jahar','Besh','Shesh'],DBL=['','Hab Yak','Dubara','Dousa','Dorgy','Dabash','Dosh'];
@@ -230,7 +256,7 @@ function hintText(){
 }
 function newGame(){G.gid++;G.S=newState();G.turn='w';G.dice=null;G.rem=[];G.legal=[];G.sel=null;G.cur=0;G.hist=[];G.phase='opening';G.note='';render();}
 function beginTurn(d){
-  G.dice=d;G.diceColor=G.turn;G.rem=d[0]===d[1]?[d[0],d[0],d[0],d[0]]:d.slice();G.hist=[];G.sel=null;G.cur=0;
+  SFX.roll();G.dice=d;G.diceColor=G.turn;G.rem=d[0]===d[1]?[d[0],d[0],d[0],d[0]]:d.slice();G.hist=[];G.sel=null;G.cur=0;
   G.legal=legalMoves(G.S,G.turn,G.rem);
   if(G.turn==='b'){G.phase='ai';render();aiPlay();return;}
   G.phase=G.legal.length?'move':'done';render();
@@ -242,7 +268,7 @@ function endTurn(){
 }
 function checkWin(){
   const W=winnerOf(G.S);if(!W)return false;
-  const pts=(W.kind==='mother'||G.S.off[opp(W.w)]===0)?2:1;G.score[W.w]+=pts;saveScore();
+  const pts=(W.kind==='mother'||G.S.off[opp(W.w)]===0)?2:1;G.score[W.w]+=pts;saveScore();if(W.w==='w')SFX.win();
   G.phase='over';G.sel=null;G.legal=[];
   G.msg=(W.w==='w'?'You win! +':'Computer wins +')+pts+(W.kind==='mother'?' (mother trapped)':pts===2?' (mars)':'');
   render();return true;
@@ -250,12 +276,13 @@ function checkWin(){
 function aiPlay(){
   const gid=G.gid;
   setTimeout(()=>{if(gid!==G.gid)return;const moves=bestPlay(G.S,'b',G.rem);let k=0;G.note=moves.length?'':'CPU had no move.';
-    const step=()=>{if(gid!==G.gid)return;if(k>=moves.length){endTurn();return;}const m=moves[k++];applyMove(G.S,'b',m);G.rem.splice(G.rem.indexOf(m.d),1);render();if(checkWin())return;setTimeout(step,550);};
+    const step=()=>{if(gid!==G.gid)return;if(k>=moves.length){endTurn();return;}const m=moves[k++];moveSound(G.S,'b',m);applyMove(G.S,'b',m);G.rem.splice(G.rem.indexOf(m.d),1);render();if(checkWin())return;setTimeout(step,550);};
     step();},700);
 }
 function play(steps){
   G.hist.push({S:clone(G.S),rem:G.rem.slice()});
-  for(const m of steps){applyMove(G.S,'w',m);G.rem.splice(G.rem.indexOf(m.d),1);if(winnerOf(G.S))break;}
+  steps.forEach((m,i)=>i?setTimeout(()=>moveSound(null,null,m.to==='off'?m:{to:-1}),i*140):0);
+  for(const m of steps){if(m===steps[0])moveSound(G.S,'w',m);applyMove(G.S,'w',m);G.rem.splice(G.rem.indexOf(m.d),1);if(winnerOf(G.S))break;}
   G.sel=null;G.cur=0;G.tKey=null;G.note='';
   if(checkWin())return;G.legal=legalMoves(G.S,'w',G.rem);G.phase=G.legal.length?'move':'done';render();
 }
@@ -278,6 +305,7 @@ function back(){
   G.exitArm=true;render();clearTimeout(G.exitT);G.exitT=setTimeout(()=>{G.exitArm=false;render();},2500);
 }
 document.addEventListener('keydown',e=>{
+  SFX.unlock();
   if(e.key!=='Escape'&&e.key!=='Backspace'&&G.exitArm){G.exitArm=false;clearTimeout(G.exitT);}
   switch(e.key){
     case'ArrowRight':case'ArrowDown':e.preventDefault();move(1);break;

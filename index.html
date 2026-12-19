@@ -39,6 +39,7 @@ button:disabled{opacity:.35;cursor:default}
   </div>
   <div class="row foot">
     <select id="mode" aria-label="Opponent"><option value="ai">vs Computer</option><option value="2p">2 Players</option></select>
+    <button id="snd"></button>
     <button id="newg">New game</button>
   </div>
 </div>
@@ -172,6 +173,32 @@ function bestPlay(S,c,dice){
 }
 // ENGINE END
 
+// Sound effects, made in the browser (no audio files): dice rattle, wooden checker clack, pin, bear-off, win
+const SFX=(()=>{
+  let ctx=null,on=true;try{on=localStorage.getItem('mahbusa:sound')!=='off';}catch(e){}
+  function ac(){if(!ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return null;try{ctx=new C();}catch(e){return null;}}if(ctx.state==='suspended')ctx.resume();return ctx;}
+  function knock(t,f,gain,dur){
+    const c=ctx,n=Math.max(1,Math.floor(c.sampleRate*dur)),buf=c.createBuffer(1,n,c.sampleRate),d=buf.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,4);
+    const s=c.createBufferSource();s.buffer=buf;const bp=c.createBiquadFilter();bp.type='bandpass';bp.frequency.value=f;bp.Q.value=2.5;
+    const g=c.createGain();g.gain.value=gain;s.connect(bp).connect(g).connect(c.destination);s.start(t);
+    const o=c.createOscillator(),og=c.createGain();o.frequency.setValueAtTime(f/6,t);o.frequency.exponentialRampToValueAtTime(f/12,t+dur);
+    og.gain.setValueAtTime(gain*.5,t);og.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(og).connect(c.destination);o.start(t);o.stop(t+dur+.02);
+  }
+  function tone(t,f,dur,gain){const c=ctx,o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(gain,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g).connect(c.destination);o.start(t);o.stop(t+dur+.02);}
+  const ok=()=>on&&ac();
+  return{
+    unlock(){if(on)ac();},
+    get on(){return on;},
+    toggle(){on=!on;try{localStorage.setItem('mahbusa:sound',on?'on':'off');}catch(e){}if(on)ac();return on;},
+    roll(){if(!ok())return;let t=ctx.currentTime;for(let i=0;i<7;i++){t+=.03+Math.random()*.05;knock(t,2200+Math.random()*1800,.22+Math.random()*.2,.04);}knock(t+.09,1500,.55,.07);knock(t+.16,1700,.4,.06);},
+    move(){if(!ok())return;knock(ctx.currentTime,1250,.75,.09);},
+    pin(){if(!ok())return;const t=ctx.currentTime;knock(t,900,.95,.13);knock(t+.07,1300,.45,.07);},
+    off(){if(!ok())return;const t=ctx.currentTime;knock(t,1800,.45,.05);tone(t+.03,880,.18,.08);},
+    win(){if(!ok())return;const t=ctx.currentTime;[523,659,784,1047].forEach((f,i)=>tone(t+i*.13,f,.5,.12));}
+  };
+})();
+function moveSound(S,c,m){if(m.to==='off')SFX.off();else if(S&&S.b[m.to].n===1&&S.b[m.to].c!==c)SFX.pin();else SFX.move();}
 const NUM=['','Yak','Du','Se','Jahar','Besh','Shesh'];
 const DBL=['','Hab Yak','Dubara','Dousa','Dorgy','Dabash','Dosh'];
 const callOf=(a,b)=>a===b?DBL[a]:NUM[Math.max(a,b)]+' '+NUM[Math.min(a,b)];
@@ -276,7 +303,7 @@ function update(){
 }
 function newGame(){G.gid++;G.S=newState();G.turn='w';G.dice=null;G.rem=[];G.legal=[];G.sel=null;G.hist=[];G.phase='opening';G.note='';G.winner=null;update();}
 function beginTurn(d){
-  G.dice=d;G.diceColor=G.turn;G.rem=d[0]===d[1]?[d[0],d[0],d[0],d[0]]:d.slice();G.hist=[];G.sel=null;
+  SFX.roll();G.dice=d;G.diceColor=G.turn;G.rem=d[0]===d[1]?[d[0],d[0],d[0],d[0]]:d.slice();G.hist=[];G.sel=null;
   G.legal=legalMoves(G.S,G.turn,G.rem);
   if(!isHuman(G.turn)){G.phase='ai';update();aiPlay();return;}
   G.phase=G.legal.length?'move':'done';update();
@@ -289,7 +316,7 @@ function endTurn(){
 function checkWin(){
   const W=winnerOf(G.S);if(!W)return false;
   const lo=opp(W.w),pts=(W.kind==='mother'||G.S.off[lo]===0)?2:1;
-  G.score[W.w]+=pts;saveScore();G.phase='over';G.winner=W.w;G.sel=null;G.legal=[];
+  G.score[W.w]+=pts;saveScore();G.phase='over';if(G.mode==='2p'||W.w==='w')SFX.win();G.winner=W.w;G.sel=null;G.legal=[];
   const nm=names(),who=G.mode==='ai'?(W.w==='w'?'You win!':'Computer wins.'):`${nm[W.w]} wins!`;
   G.msg=`${who} +${pts}${W.kind==='mother'?' (mother checker trapped)':pts===2?' (mars)':''}`;
   update();return true;
@@ -303,7 +330,7 @@ function aiPlay(){
     const step=()=>{
       if(gid!==G.gid)return;
       if(k>=moves.length){endTurn();return;}
-      const m=moves[k++];applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);update();
+      const m=moves[k++];moveSound(G.S,G.turn,m);applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);update();
       if(checkWin())return;setTimeout(step,480);
     };
     step();
@@ -311,7 +338,8 @@ function aiPlay(){
 }
 function humanMove(steps){
   G.hist.push({S:clone(G.S),rem:G.rem.slice()});
-  for(const m of steps){applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);if(winnerOf(G.S))break;}
+  steps.forEach((m,i)=>i?setTimeout(()=>moveSound(null,null,m.to==='off'?m:{to:-1}),i*140):0);
+  for(const m of steps){if(m===steps[0])moveSound(G.S,G.turn,m);applyMove(G.S,G.turn,m);G.rem.splice(G.rem.indexOf(m.d),1);if(winnerOf(G.S))break;}
   G.sel=null;G.tKey=null;G.note='';
   if(checkWin())return;
   G.legal=legalMoves(G.S,G.turn,G.rem);G.phase=G.legal.length?'move':'done';update();
@@ -336,6 +364,9 @@ svg.addEventListener('click',e=>{
 });
 $('roll').onclick=onRoll;$('undo').onclick=onUndo;$('done').onclick=()=>{if(G.phase==='done')endTurn();};
 $('newg').onclick=newGame;
+const sndLabel=()=>$('snd').textContent=SFX.on?'Sound on':'Sound off';sndLabel();
+$('snd').onclick=()=>{SFX.toggle();sndLabel();};
+document.addEventListener('pointerdown',()=>SFX.unlock(),{once:true});
 $('mode').onchange=e=>{G.mode=e.target.value;G.score=loadScore();newGame();};
 document.addEventListener('keydown',e=>{
   if(e.target.tagName==='SELECT')return;
